@@ -23,6 +23,7 @@ import main as program
 from app.db.connection import connect, transaction
 from app.db.schema import initialize
 from app.models import TransactionInput
+from app.services import csv_export
 from app.services.budget import BudgetService
 from app.services.ledger import LedgerService
 from app.ui.main_window import MainWindow
@@ -30,6 +31,7 @@ from app.ui.settings_page import CategoryDialog
 from app.ui.transaction_dialog import TransactionDialog
 
 FOLDER = ROOT / ".cache" / "demo"
+csv_export.EXPORT_DIR = FOLDER / "exports"  # 虚构数据不混入正式导出目录
 SAMPLES = (
     (0, "餐饮", "23,50", "PLN", "Żabka 午饭"),
     (0, "交通", "4.40", "PLN", "公交票"),
@@ -76,6 +78,13 @@ def capture(widget, name: str) -> None:
     print(f"截图：{path.relative_to(ROOT)}")
 
 
+def open_statistics(window: MainWindow, preset: str) -> None:
+    window.open_page(window.statistics)
+    window.statistics.dates.preset.setCurrentText(preset)
+    for chart in window.statistics.charts:
+        chart.draw()  # 图表平时延迟绘制，测速时要算进去
+
+
 def check() -> int:
     small, large = FOLDER / "check.db", FOLDER / "check-10000.db"
     for path in (small, large):
@@ -96,10 +105,14 @@ def check() -> int:
     print(f"1 万条账目，启动到窗口显示（含导入）：{startup:.2f} 秒")
 
     page, slowest = window.transactions, 0.0
+    open_statistics(window, "全部日期")
+    capture(window, "statistics-10000")
     BudgetService(conn).set_budget(f"{date.today():%Y-%m}", "3000", "1500")
     for name, change in (
         ("预算页", lambda: window.open_page(window.budget)),
         ("首页", lambda: window.open_page(window.dashboard)),
+        ("统计页，本月", lambda: open_statistics(window, "本月")),
+        ("统计页，全部日期", lambda: open_statistics(window, "全部日期")),
         ("账目页", lambda: window.open_page(page)),
         ("全部日期", lambda: page.preset.setCurrentText("全部日期")),
         ("支出", lambda: page.kind.setCurrentText("支出")),
@@ -154,6 +167,9 @@ def check() -> int:
         dialog.save_button.click()
         capture(dialog, f"dialog-error-{suffix}")
         dialog.reject()
+        for name, preset in (("month", "本月"), ("all", "全部日期")):
+            open_statistics(window, preset)
+            capture(window, f"statistics-{name}-{suffix}")
         window.open_page(window.settings)
         window.settings.table.selectRow(9)
         capture(window, f"settings-{suffix}")

@@ -1,10 +1,7 @@
 """账目页：筛选、列表、合计，以及新增、编辑、删除入口。"""
 
-from datetime import date, timedelta
-
 from PySide6.QtCore import (
     QAbstractTableModel,
-    QDate,
     QModelIndex,
     QSignalBlocker,
     Qt,
@@ -14,7 +11,6 @@ from PySide6.QtGui import QColor, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QDateEdit,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -33,6 +29,7 @@ from app.models import (
     ValidationError,
 )
 from app.money import format_money, format_rate
+from app.services.csv_export import CsvExportService
 from app.services.ledger import LedgerService
 from app.ui.common import (
     KIND_NAMES,
@@ -43,33 +40,12 @@ from app.ui.common import (
     show_error,
     warn,
 )
+from app.ui.date_range import DateRangeBar
+from app.ui.export_dialog import ExportDialog, show_result
 from app.ui.transaction_dialog import TransactionDialog
 
-THIS_MONTH, LAST_MONTH, THIS_YEAR, ALL_DATES, CUSTOM = (
-    "本月",
-    "上月",
-    "今年",
-    "全部日期",
-    "自定义",
-)
 INCOME_COLOR = QColor("#1f9d63")
 NO_PARENT = QModelIndex()
-
-
-def preset_range(preset: str, today: date) -> tuple[date, date] | None:
-    """快捷日期对应的首尾两天；“全部日期”返回 None。"""
-    first = today.replace(day=1)
-    match preset:
-        case "本月":
-            next_month = (first + timedelta(days=31)).replace(day=1)
-            return first, next_month - timedelta(days=1)
-        case "上月":
-            last = first - timedelta(days=1)
-            return last.replace(day=1), last
-        case "今年":
-            return today.replace(month=1, day=1), today.replace(month=12, day=31)
-        case _:
-            return None
 
 
 class TransactionModel(QAbstractTableModel):
@@ -142,9 +118,15 @@ class TransactionModel(QAbstractTableModel):
 
 
 class TransactionsPage(QWidget):
-    def __init__(self, ledger: LedgerService, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        ledger: LedgerService,
+        exporter: CsvExportService,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._ledger = ledger
+        self._exporter = exporter
         self._build_filters()
         self._build_table()
 
@@ -155,17 +137,18 @@ class TransactionsPage(QWidget):
         self.add_button.setToolTip("快捷键：⌘N")
         self.edit_button = QPushButton("编辑")
         self.delete_button = QPushButton("删除")
+        self.export_button = QPushButton("导出 CSV")
         header = QHBoxLayout()
         header.addWidget(title)
         header.addStretch(1)
-        for button in (self.add_button, self.edit_button, self.delete_button):
+        for button in (
+            self.export_button,
+            self.add_button,
+            self.edit_button,
+            self.delete_button,
+        ):
             header.addWidget(button)
 
-        dates = QHBoxLayout()
-        dates.addWidget(QLabel("日期"))
-        for widget in (self.preset, self.start, QLabel("至"), self.end):
-            dates.addWidget(widget)
-        dates.addStretch(1)
         others = QHBoxLayout()
         others.addWidget(QLabel("筛选"))
         for widget in (self.kind, self.category, self.currency):
@@ -187,7 +170,7 @@ class TransactionsPage(QWidget):
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
         layout.addLayout(header)
-        layout.addLayout(dates)
+        layout.addWidget(self.dates)
         layout.addLayout(others)
         layout.addWidget(self.error)
         layout.addWidget(self.table, stretch=1)
@@ -196,17 +179,18 @@ class TransactionsPage(QWidget):
         self.add_button.clicked.connect(self.add)
         self.edit_button.clicked.connect(self.edit)
         self.delete_button.clicked.connect(self.delete)
+        self.export_button.clicked.connect(self.export)
         self.table.doubleClicked.connect(self.edit)
         self.table.selectionModel().selectionChanged.connect(self._update_buttons)
         self.refresh()
 
     def _build_filters(self) -> None:
-        self.preset = QComboBox()
-        self.preset.addItems([THIS_MONTH, LAST_MONTH, THIS_YEAR, ALL_DATES, CUSTOM])
-        self.start, self.end = QDateEdit(), QDateEdit()
-        for editor in (self.start, self.end):
-            editor.setDisplayFormat("yyyy-MM-dd")
-            editor.setCalendarPopup(True)
+        self.dates = DateRangeBar()
+        self.preset, self.start, self.end = (
+            self.dates.preset,
+            self.dates.start,
+            self.dates.end,
+        )
         self.kind = QComboBox()
         fill_combo(
             self.kind,
@@ -231,10 +215,9 @@ class TransactionsPage(QWidget):
         self._typing.setInterval(150)
         self._typing.timeout.connect(self.refresh)
         self.keyword.textChanged.connect(lambda: self._typing.start())
-        for combo in (self.preset, self.kind, self.category, self.currency):
+        for combo in (self.kind, self.category, self.currency):
             combo.currentIndexChanged.connect(lambda: self.refresh())
-        for editor in (self.start, self.end):
-            editor.dateChanged.connect(lambda: self.refresh())
+        self.dates.changed.connect(lambda: self.refresh())
         self.reset_button.clicked.connect(self.reset_filters)
 
     def _build_table(self) -> None:
@@ -257,10 +240,7 @@ class TransactionsPage(QWidget):
     # ---- 显示 ----
 
     def current_filter(self) -> TransactionFilter:
-        start = end = None
-        if self.preset.currentText() != ALL_DATES:
-            start = self.start.date().toString("yyyy-MM-dd")
-            end = self.end.date().toString("yyyy-MM-dd")
+        start, end = self.dates.dates()
         return TransactionFilter(
             start=start,
             end=end,
@@ -276,7 +256,7 @@ class TransactionsPage(QWidget):
         self.notice.clear()
         if select_id is None and (selected := self.selected()) is not None:
             select_id = selected.id
-        self._sync_dates()
+        self.dates.sync()
         categories = self._ledger.list_categories(include_disabled=True)
         self._fill_categories(categories)
         try:
@@ -301,16 +281,6 @@ class TransactionsPage(QWidget):
             self.table.scrollTo(self.model.index(row, 0))
         self._update_buttons()
 
-    def _sync_dates(self) -> None:
-        preset = self.preset.currentText()
-        for editor in (self.start, self.end):
-            editor.setEnabled(preset == CUSTOM)
-        dates = preset_range(preset, date.today())
-        if dates is not None:
-            for editor, value in zip((self.start, self.end), dates, strict=True):
-                with QSignalBlocker(editor):
-                    editor.setDate(QDate(value.year, value.month, value.day))
-
     def _fill_categories(self, categories) -> None:
         kind = self.kind.currentData()
         items = [("全部分类", None)] + [
@@ -321,7 +291,8 @@ class TransactionsPage(QWidget):
         fill_combo(self.category, items, self.category.currentData())
 
     def reset_filters(self) -> None:
-        for combo in (self.preset, self.kind, self.category, self.currency):
+        self.dates.reset()
+        for combo in (self.kind, self.category, self.currency):
             with QSignalBlocker(combo):
                 combo.setCurrentIndex(0)
         with QSignalBlocker(self.keyword):
@@ -336,6 +307,7 @@ class TransactionsPage(QWidget):
         has_selection = self.selected() is not None
         self.edit_button.setEnabled(has_selection)
         self.delete_button.setEnabled(has_selection)
+        self.export_button.setEnabled(self.model.rowCount() > 0)
 
     # ---- 操作 ----
 
@@ -383,3 +355,14 @@ class TransactionsPage(QWidget):
             return
         self.refresh()
         self.notice.setText("已删除")
+
+    def export(self) -> None:
+        self.refresh()  # 关键词可能刚输入，先让列表与导出条件一致
+        dialog = ExportDialog(
+            self._exporter, self.current_filter(), self.model.rowCount(), self
+        )
+        dialog.exec()
+        result = dialog.result_info
+        dialog.deleteLater()
+        if result is not None:
+            show_result(self, result)

@@ -13,10 +13,13 @@ from PySide6.QtWidgets import (
 )
 
 from app.services.budget import BudgetService
+from app.services.csv_export import CsvExportService
 from app.services.ledger import LedgerService
+from app.services.statistics import StatisticsService
 from app.ui.budget_page import BudgetPage
 from app.ui.dashboard import DashboardPage
 from app.ui.settings_page import SettingsPage
+from app.ui.statistics_page import StatisticsPage
 from app.ui.transactions import TransactionsPage
 
 
@@ -27,8 +30,9 @@ class MainWindow(QMainWindow):
         self.resize(1080, 700)
         ledger, budgets = LedgerService(conn), BudgetService(conn)
         self.dashboard = DashboardPage(budgets, ledger)
-        self.transactions = TransactionsPage(ledger)
+        self.transactions = TransactionsPage(ledger, CsvExportService(conn))
         self.budget = BudgetPage(budgets)
+        self.statistics = StatisticsPage(StatisticsService(conn))
         self.settings = SettingsPage(ledger)
 
         self.navigation = QListWidget()
@@ -39,6 +43,7 @@ class MainWindow(QMainWindow):
             ("首页", self.dashboard),
             ("账目", self.transactions),
             ("预算", self.budget),
+            ("统计", self.statistics),
             ("设置", self.settings),
         ):
             self.navigation.addItem(name)

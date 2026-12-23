@@ -13,10 +13,10 @@ from app.db.schema import initialize
 from app.models import TransactionFilter
 from app.ui import settings_page, transactions
 from app.ui.common import confirm
+from app.ui.date_range import preset_range
 from app.ui.main_window import MainWindow
 from app.ui.settings_page import CategoryDialog
 from app.ui.transaction_dialog import TransactionDialog
-from app.ui.transactions import preset_range
 
 TODAY = date.today().isoformat()
 
