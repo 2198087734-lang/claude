@@ -14,7 +14,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, date2num
 from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter, MaxNLocator
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import QApplication, QToolTip, QWidget
 
 from app.money import format_minor, format_money
@@ -54,6 +54,7 @@ class Chart(FigureCanvasQTAgg):
     """公共部分：配色、标题、空数据提示和鼠标悬停说明。"""
 
     title = ""
+    _surface = ""  # 上次绘制时的背景色
     report: Report | None = None  # 基类初始化时就会触发尺寸事件，须先有默认值
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -71,14 +72,23 @@ class Chart(FigureCanvasQTAgg):
         self.report = report
         self.redraw()
 
+    def follow_appearance(self) -> None:
+        if self.report is not None and self._surface != self._window_color().name():
+            self.redraw()
+
+    @staticmethod
+    def _window_color() -> QColor:
+        # 画布自身的调色板固定为白色，要取整个程序的
+        return QApplication.palette().window().color()
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if self.report is not None:
             self.redraw()  # 柱宽按像素限制，尺寸变化后需要重算
 
     def redraw(self) -> None:
-        # 画布自身的调色板固定为白色，要取整个程序的
-        surface = QApplication.palette().window().color()
+        surface = self._window_color()
+        self._surface = surface.name()
         self.colors = DARK if surface.lightness() < 128 else LIGHT
         self._hovered = None
         self.figure.set_facecolor(surface.name())

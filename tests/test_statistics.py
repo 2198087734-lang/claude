@@ -11,6 +11,7 @@ from PySide6.QtCore import QDate
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+import main as program
 from app.config import CACHE_DIR
 from app.models import TransactionFilter, ValidationError
 from app.services import csv_export
@@ -281,7 +282,9 @@ def test_special_characters_in_category(page, ledger, entry, recwarn):
     assert not [w for w in recwarn if "missing" in str(w.message)]
 
 
-def test_charts_follow_dark_appearance(page, ledger, entry):
+def test_charts_follow_dark_appearance(qtbot, page, ledger, entry):
+    """停在统计页时切换外观也要跟随；样式表会影响通知方式，须按真实情况加载。"""
+    program.create_app()
     ledger.add_transaction(entry())
     show_all(page)
     original = QApplication.palette()
@@ -289,9 +292,8 @@ def test_charts_follow_dark_appearance(page, ledger, entry):
     dark.setColor(QPalette.ColorRole.Window, QColor("#1e1e1e"))
     try:
         QApplication.setPalette(dark)
-        QApplication.processEvents()
         for chart in page.charts:
-            assert chart.figure.get_facecolor()[0] < 0.2
+            qtbot.waitUntil(lambda c=chart: c.figure.get_facecolor()[0] < 0.2)
             assert chart.colors["text"] != LIGHT["text"]
     finally:
         QApplication.setPalette(original)

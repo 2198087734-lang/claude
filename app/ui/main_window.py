@@ -12,11 +12,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.services.backup import BackupError, BackupService
 from app.services.budget import BudgetService
 from app.services.csv_export import CsvExportService
 from app.services.ledger import LedgerService
 from app.services.statistics import StatisticsService
 from app.ui.budget_page import BudgetPage
+from app.ui.common import warn
 from app.ui.dashboard import DashboardPage
 from app.ui.settings_page import SettingsPage
 from app.ui.statistics_page import StatisticsPage
@@ -28,12 +30,13 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("个人财务管理")
         self.resize(1080, 700)
+        self._backups = BackupService(conn)
         ledger, budgets = LedgerService(conn), BudgetService(conn)
         self.dashboard = DashboardPage(budgets, ledger)
         self.transactions = TransactionsPage(ledger, CsvExportService(conn))
         self.budget = BudgetPage(budgets)
         self.statistics = StatisticsPage(StatisticsService(conn))
-        self.settings = SettingsPage(ledger)
+        self.settings = SettingsPage(ledger, self._backups)
 
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigation")
@@ -75,6 +78,10 @@ class MainWindow(QMainWindow):
         if date.today() != self._today:
             self._today = date.today()
             self.dashboard.refresh()
+            try:
+                self._backups.backup_daily()
+            except BackupError as error:
+                warn(self, "今天的自动备份没有成功", str(error))
 
     def _open_current_budget(self) -> None:
         self.budget.show_month(f"{date.today():%Y-%m}")

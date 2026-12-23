@@ -61,7 +61,7 @@ _V1 = (
 )
 
 # 第 n 项把数据库从版本 n 升级到 n+1；已发布的条目不得修改，只能追加。
-# 追加第二项之前，必须先实现“升级前自动备份”（app/db/backup.py，阶段 5）。
+# 升级前的自动备份由 app/db/backup.py 的 open_database 负责。
 MIGRATIONS: tuple[tuple[str, ...], ...] = (_V1,)
 
 # (名称, 收支类型, 是否固定支出)

@@ -1,6 +1,7 @@
-"""设置页：当前汇率与分类管理。"""
+"""设置页：当前汇率、分类管理、备份与恢复。"""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -21,8 +22,10 @@ from PySide6.QtWidgets import (
 
 from app.models import Category, Kind, ValidationError
 from app.money import format_rate
+from app.services.backup import BackupError, BackupService
 from app.services.ledger import LedgerService
 from app.ui.common import KIND_NAMES, confirm, error_label, show_error, warn
+from app.ui.restore_dialog import REASON_NAMES, choose_backup
 
 
 class CategoryDialog(QDialog):
@@ -116,9 +119,15 @@ class CategoryDialog(QDialog):
 class SettingsPage(QWidget):
     HEADERS = ("名称", "类型", "固定支出", "状态")
 
-    def __init__(self, ledger: LedgerService, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        ledger: LedgerService,
+        backups: BackupService,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self._ledger = ledger
+        self._backups = backups
         title = QLabel("设置")
         title.setObjectName("title")
         layout = QVBoxLayout(self)
@@ -127,11 +136,7 @@ class SettingsPage(QWidget):
         layout.addWidget(title)
         layout.addWidget(self._build_rate())
         layout.addWidget(self._build_categories(), stretch=1)
-        backup = QLabel(
-            "自动备份功能尚未完成。在此之前，请不要只在这里保存重要的账目。"
-        )
-        backup.setObjectName("hint")
-        layout.addWidget(backup)
+        layout.addWidget(self._build_backup())
         self.refresh()
 
     def _build_rate(self) -> QGroupBox:
@@ -158,6 +163,32 @@ class SettingsPage(QWidget):
         layout.addWidget(note)
         self.rate_button.clicked.connect(self.save_rate)
         self.rate.returnPressed.connect(self.save_rate)
+        return box
+
+    def _build_backup(self) -> QGroupBox:
+        box = QGroupBox("备份")
+        self.backup_button = QPushButton("立即备份")
+        self.restore_button = QPushButton("从备份恢复…")
+        self.folder_button = QPushButton("打开备份文件夹")
+        self.backup_status = QLabel()
+        self.backup_status.setObjectName("hint")
+        self.backup_error = error_label()
+        row = QHBoxLayout()
+        for button in (self.backup_button, self.restore_button, self.folder_button):
+            row.addWidget(button)
+        row.addWidget(self.backup_status, stretch=1)
+        note = QLabel(
+            "每天第一次打开程序时自动备份。备份在同一台电脑上，"
+            "请定期把备份文件夹复制到 U 盘等其他地方。"
+        )
+        note.setObjectName("hint")
+        layout = QVBoxLayout(box)
+        layout.addLayout(row)
+        layout.addWidget(self.backup_error)
+        layout.addWidget(note)
+        self.backup_button.clicked.connect(self.backup_now)
+        self.restore_button.clicked.connect(self.restore_backup)
+        self.folder_button.clicked.connect(self.open_backup_folder)
         return box
 
     def _build_categories(self) -> QGroupBox:
@@ -222,11 +253,57 @@ class SettingsPage(QWidget):
             else f"{prefix}当前汇率：{format_rate(rate)}"
         )
 
+    # ---- 备份 ----
+
+    def _show_backups(self, prefix: str = "") -> None:
+        backups = self._backups.list_backups()
+        show_error(self.backup_error, "")
+        self.restore_button.setEnabled(bool(backups))
+        self.folder_button.setEnabled(bool(backups))
+        if not backups:
+            self.backup_status.setText("还没有备份")
+            return
+        latest = backups[0]
+        self.backup_status.setText(
+            f"{prefix}共 {len(backups)} 份，最近一份："
+            f"{latest.created_at:%Y-%m-%d %H:%M}（{REASON_NAMES[latest.reason]}）"
+        )
+
+    def backup_now(self) -> None:
+        try:
+            self._backups.backup_now()
+        except BackupError as error:
+            show_error(self.backup_error, str(error))
+            return
+        self._show_backups("已备份。")
+
+    def restore_backup(self) -> None:
+        backup = choose_backup(self._backups.list_backups(), self)
+        if backup is None or not confirm(
+            self,
+            f"确定恢复到 {backup.created_at:%Y-%m-%d %H:%M:%S} 的备份吗？",
+            f"账目、分类、预算和汇率都会换成备份里的内容（{backup.count} 笔账目）。"
+            "当前账本会先自动备份一份，之后可以再恢复回来。",
+            "恢复",
+        ):
+            return
+        try:
+            self._backups.restore(backup)
+        except BackupError as error:
+            show_error(self.backup_error, str(error))
+            return
+        self.refresh()
+        self._show_backups("已恢复。")
+
+    def open_backup_folder(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._backups.folder)))
+
     # ---- 分类 ----
 
     def refresh(self) -> None:
         self._show_rate()
         self._refresh_categories()
+        self._show_backups()
 
     def _refresh_categories(self, select_id: int | None = None) -> None:
         if select_id is None and (selected := self.selected()) is not None:

@@ -24,9 +24,11 @@ from app.db.connection import connect, transaction
 from app.db.schema import initialize
 from app.models import TransactionInput
 from app.services import csv_export
+from app.services.backup import BackupService
 from app.services.budget import BudgetService
 from app.services.ledger import LedgerService
 from app.ui.main_window import MainWindow
+from app.ui.restore_dialog import RestoreDialog
 from app.ui.settings_page import CategoryDialog
 from app.ui.transaction_dialog import TransactionDialog
 
@@ -171,13 +173,29 @@ def check() -> int:
             open_statistics(window, preset)
             capture(window, f"statistics-{name}-{suffix}")
         window.open_page(window.settings)
+        window.settings.backup_now()
         window.settings.table.selectRow(9)
         capture(window, f"settings-{suffix}")
         category = CategoryDialog(ledger, window.settings.selected(), window)
         category.show()
         capture(category, f"category-{suffix}")
         category.reject()
+        chooser = RestoreDialog(BackupService(conn).list_backups(), window)
+        chooser.show()
+        capture(chooser, f"restore-{suffix}")
+        chooser.reject()
         window.close()
+    # 停在统计页时切换外观，图表必须跟随
+    window = MainWindow(conn)
+    window.show()
+    open_statistics(window, "本月")
+    for scheme in (Qt.ColorScheme.Light, Qt.ColorScheme.Dark):
+        app.styleHints().setColorScheme(scheme)
+        capture(window, f"statistics-switched-{scheme.name.lower()}")
+        for chart in window.statistics.charts:
+            is_dark = chart.figure.get_facecolor()[0] < 0.5
+            assert is_dark == (scheme is Qt.ColorScheme.Dark), "图表没有跟随外观"
+    window.close()
     conn.close()
     passed = startup <= 3 and slowest <= 0.5
     print("检查通过" if passed else "检查失败：超过第 9 节的性能目标")

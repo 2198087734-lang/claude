@@ -60,6 +60,23 @@ def confirm(parent: QWidget, title: str, detail: str, action: str) -> bool:
     return box.clickedButton() == accept
 
 
+def ask(
+    parent: QWidget | None, title: str, detail: str, actions: list[str], cancel: str
+) -> int | None:
+    """多选一；返回所选项的序号，选 cancel 或按 Esc 返回 None。"""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setText(title)
+    box.setInformativeText(detail)
+    buttons = [box.addButton(a, QMessageBox.ButtonRole.AcceptRole) for a in actions]
+    leave = box.addButton(cancel, QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(buttons[0])
+    box.setEscapeButton(leave)
+    box.exec()
+    clicked = box.clickedButton()
+    return buttons.index(clicked) if clicked in buttons else None
+
+
 def warn(parent: QWidget | None, title: str, detail: str = "") -> None:
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)

@@ -42,6 +42,7 @@ secrets*
 build/
 dist/
 *.spec
+!finance.spec
 
 # 临时文件
 *.log

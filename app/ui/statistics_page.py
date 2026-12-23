@@ -1,6 +1,5 @@
 """统计页：同一段日期内的支出分类、月度收支和每日支出趋势。"""
 
-from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
 
 from app.models import ValidationError
@@ -54,12 +53,11 @@ class StatisticsPage(QWidget):
         layout.addWidget(hint)
         self.dates.changed.connect(self.refresh)
 
-    def changeEvent(self, event) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange:  # 切换浅色、深色外观
-            for chart in getattr(self, "charts", ()):
-                if chart.report is not None:
-                    chart.redraw()
+    def paintEvent(self, event) -> None:
+        # 使用样式表时，切换浅色、深色外观只会让页面重绘，图表收不到任何通知
+        super().paintEvent(event)
+        for chart in self.charts:
+            chart.follow_appearance()
 
     def refresh(self) -> None:
         self.dates.sync()
