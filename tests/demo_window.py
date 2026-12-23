@@ -1,0 +1,156 @@
+"""用虚构数据打开真实窗口，不接触正式数据库 data/finance.db。
+
+.venv/bin/python tests/demo_window.py           试用；数据存于 .cache/demo/，重开仍在
+.venv/bin/python tests/demo_window.py --reset   清空试用数据后重新开始
+.venv/bin/python tests/demo_window.py --check   自动截图并用 1 万条账目测速，随后退出
+"""
+
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+from time import perf_counter
+
+STARTED = perf_counter()
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import QDate, Qt
+from PySide6.QtTest import QTest
+
+import main as program
+from app.db.connection import connect, transaction
+from app.db.schema import initialize
+from app.models import TransactionInput
+from app.services.ledger import LedgerService
+from app.ui.main_window import MainWindow
+from app.ui.settings_page import CategoryDialog
+from app.ui.transaction_dialog import TransactionDialog
+
+FOLDER = ROOT / ".cache" / "demo"
+SAMPLES = (
+    (0, "餐饮", "23,50", "PLN", "Żabka 午饭"),
+    (0, "交通", "4.40", "PLN", "公交票"),
+    (1, "学习", "100", "CNY", "网上买书（虚构）"),
+    (2, "生活费", "3800", "CNY", "家里转账"),
+    (3, "日用品", "56.99", "PLN", "Rossmann 洗发水"),
+    (5, "房租", "1500", "PLN", ""),
+    (35, "娱乐", "32", "PLN", "电影"),
+    (40, "奖学金", "900", "PLN", ""),
+)
+
+
+def create(path: Path, copies: int = 1) -> None:
+    """新建虚构数据库；已存在时不改动。"""
+    if path.exists():
+        return
+    conn = connect(path)
+    initialize(conn)
+    ledger = LedgerService(conn)
+    ledger.set_rate("1.90")
+    categories = {c.name: c for c in ledger.list_categories()}
+    with transaction(conn):
+        for i in range(copies):
+            for days, name, amount, currency, note in SAMPLES:
+                category = categories[name]
+                ledger.add_transaction(
+                    TransactionInput(
+                        (date.today() - timedelta(days=days + i % 300)).isoformat(),
+                        category.kind.value,
+                        amount,
+                        currency,
+                        category.id,
+                        note,
+                    )
+                )
+    conn.close()
+
+
+def capture(widget, name: str) -> None:
+    QTest.qWaitForWindowExposed(widget)
+    QTest.qWait(300)
+    path = FOLDER / f"{name}.png"
+    assert widget.grab().save(str(path))
+    print(f"截图：{path.relative_to(ROOT)}")
+
+
+def check() -> int:
+    small, large = FOLDER / "check.db", FOLDER / "check-10000.db"
+    for path in (small, large):
+        path.unlink(missing_ok=True)
+    create(small)
+    create(large, copies=1250)
+
+    started = perf_counter()
+    app = program.create_app()
+    conn = connect(large)
+    initialize(conn)
+    window = MainWindow(conn)
+    window.show()
+    QTest.qWaitForWindowExposed(window)
+    app.processEvents()
+    startup = perf_counter() - started + IMPORTS
+    print(f"Qt 平台：{app.platformName()}")
+    print(f"1 万条账目，启动到窗口显示（含导入）：{startup:.2f} 秒")
+
+    page, slowest = window.transactions, 0.0
+    for name, change in (
+        ("全部日期", lambda: page.preset.setCurrentText("全部日期")),
+        ("支出", lambda: page.kind.setCurrentText("支出")),
+        ("分类", lambda: page.category.setCurrentText("支出 · 餐饮")),
+        ("取消分类", lambda: page.category.setCurrentIndex(0)),
+        ("币种", lambda: page.currency.setCurrentText("CNY")),
+        ("重置后全部", lambda: page.reset_filters() or page.preset.setCurrentIndex(3)),
+        ("关键词", lambda: page.keyword.setText("żabka") or page.refresh()),
+    ):
+        started = perf_counter()
+        change()
+        window.repaint()
+        elapsed = perf_counter() - started
+        slowest = max(slowest, elapsed)
+        print(f"  {name}：{page.model.rowCount()} 笔，{elapsed:.3f} 秒")
+    window.close()
+    conn.close()
+
+    conn = connect(small)
+    ledger = LedgerService(conn)
+    for scheme in (Qt.ColorScheme.Light, Qt.ColorScheme.Dark):
+        app.styleHints().setColorScheme(scheme)
+        suffix = scheme.name.lower()
+        window = MainWindow(conn)
+        window.show()
+        window.transactions.preset.setCurrentText("全部日期")
+        window.transactions.table.selectRow(2)
+        capture(window, f"transactions-{suffix}")
+        dialog = TransactionDialog(ledger, parent=window)
+        dialog.show()
+        capture(dialog, f"dialog-empty-{suffix}")
+        dialog.amount.setText("100")
+        dialog.currency.setCurrentText("CNY")
+        dialog.date.setDate(QDate.currentDate().addDays(2))
+        dialog.save_button.click()
+        capture(dialog, f"dialog-error-{suffix}")
+        dialog.reject()
+        window.navigation.setCurrentRow(1)
+        window.settings.table.selectRow(9)
+        capture(window, f"settings-{suffix}")
+        category = CategoryDialog(ledger, window.settings.selected(), window)
+        category.show()
+        capture(category, f"category-{suffix}")
+        category.reject()
+        window.close()
+    conn.close()
+    passed = startup <= 3 and slowest <= 0.5
+    print("检查通过" if passed else "检查失败：超过第 9 节的性能目标")
+    return 0 if passed else 1
+
+
+IMPORTS = perf_counter() - STARTED
+
+if __name__ == "__main__":
+    if "--check" in sys.argv:
+        sys.exit(check())
+    demo = FOLDER / "demo.db"
+    if "--reset" in sys.argv:
+        demo.unlink(missing_ok=True)
+    create(demo)
+    sys.exit(program.main(demo))

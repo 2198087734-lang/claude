@@ -1,0 +1,62 @@
+"""各页面共用的小部件函数。"""
+
+from collections.abc import Iterable
+
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import QComboBox, QLabel, QMessageBox, QWidget
+
+from app.models import Category, Kind
+
+KIND_NAMES = {Kind.EXPENSE: "支出", Kind.INCOME: "收入"}
+
+
+def fill_combo(
+    combo: QComboBox, items: Iterable[tuple[str, object]], selected: object, default=0
+) -> None:
+    """重新填充下拉框并尽量保持选中项；找不到时选第 default 项（-1 为不选）。"""
+    with QSignalBlocker(combo):
+        combo.clear()
+        for text, value in items:
+            combo.addItem(text, value)
+        index = -1 if selected is None else combo.findData(selected)
+        combo.setCurrentIndex(index if index >= 0 else default)
+
+
+def category_label(category: Category) -> str:
+    return f"{category.name}（已停用）" if category.is_disabled else category.name
+
+
+def error_label() -> QLabel:
+    label = QLabel()
+    label.setObjectName("error")
+    label.setWordWrap(True)
+    label.hide()
+    return label
+
+
+def show_error(label: QLabel, message: str) -> None:
+    label.setText(message)
+    label.setVisible(bool(message))
+
+
+def confirm(parent: QWidget, title: str, detail: str, action: str) -> bool:
+    """确认框；默认按钮是“取消”，避免误按回车。"""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setText(title)
+    box.setInformativeText(detail)
+    accept = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    return box.clickedButton() == accept
+
+
+def warn(parent: QWidget | None, title: str, detail: str = "") -> None:
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setText(title)
+    box.setInformativeText(detail)
+    box.addButton("知道了", QMessageBox.ButtonRole.AcceptRole)
+    box.exec()

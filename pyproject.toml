@@ -1,0 +1,10 @@
+# 仅用于测试和代码检查工具；所有缓存与临时文件都留在项目内
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+cache_dir = ".cache/pytest_cache"
+addopts = "--basetemp=.cache/pytest_tmp"
+
+[tool.ruff]
+cache-dir = ".cache/ruff"
+target-version = "py315"

@@ -1,0 +1,52 @@
+# 虚拟环境与缓存
+.venv/
+venv/
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 个人财务数据，绝不提交
+data/
+backups/
+exports/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.csv
+*.xls
+*.xlsx
+
+# 密钥与本机设置
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*.json
+secrets*
+.claude/settings.local.json
+.idea/
+.vscode/
+
+# 打包产物
+build/
+dist/
+*.spec
+
+# 临时文件
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+.DS_Store

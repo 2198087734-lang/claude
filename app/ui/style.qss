@@ -1,0 +1,19 @@
+/* 颜色尽量取自系统调色板，浅色和深色外观都能看清 */
+QLabel#title { font-size: 22px; font-weight: 600; }
+QLabel#summary { font-size: 14px; font-weight: 600; }
+QLabel#hint { color: #808080; }
+QLabel#error { color: #d64545; }
+
+QListWidget#navigation {
+    border: none;
+    border-right: 1px solid palette(mid);
+    background: palette(window);
+    font-size: 15px;
+    padding: 12px 8px;
+    outline: none;
+}
+QListWidget#navigation::item { padding: 9px 12px; border-radius: 6px; }
+QListWidget#navigation::item:selected {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+}
