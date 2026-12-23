@@ -115,3 +115,16 @@ class TransactionRepository:
             """,
             (int(fixed), start, end),
         ).fetchone()[0]
+
+    def totals_by_category(self, start: str, end: str) -> dict[int, int]:
+        """[start, end] 内各分类的 PLN 合计（格罗希），没有账目的分类不出现。"""
+        rows = self._conn.execute(
+            """
+            SELECT category_id, SUM(amount_pln) AS total
+            FROM transactions
+            WHERE occurred_on BETWEEN ? AND ?
+            GROUP BY category_id
+            """,
+            (start, end),
+        )
+        return {row["category_id"]: row["total"] for row in rows}

@@ -2,9 +2,11 @@
 
 .venv/bin/python tests/demo_window.py           试用；数据存于 .cache/demo/，重开仍在
 .venv/bin/python tests/demo_window.py --reset   清空试用数据后重新开始
+.venv/bin/python tests/demo_window.py --db 名称  使用另一份试用数据（.cache/demo/名称.db）
 .venv/bin/python tests/demo_window.py --check   自动截图并用 1 万条账目测速，随后退出
 """
 
+import argparse
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -21,6 +23,7 @@ import main as program
 from app.db.connection import connect, transaction
 from app.db.schema import initialize
 from app.models import TransactionInput
+from app.services.budget import BudgetService
 from app.services.ledger import LedgerService
 from app.ui.main_window import MainWindow
 from app.ui.settings_page import CategoryDialog
@@ -93,7 +96,11 @@ def check() -> int:
     print(f"1 万条账目，启动到窗口显示（含导入）：{startup:.2f} 秒")
 
     page, slowest = window.transactions, 0.0
+    BudgetService(conn).set_budget(f"{date.today():%Y-%m}", "3000", "1500")
     for name, change in (
+        ("预算页", lambda: window.open_page(window.budget)),
+        ("首页", lambda: window.open_page(window.dashboard)),
+        ("账目页", lambda: window.open_page(page)),
         ("全部日期", lambda: page.preset.setCurrentText("全部日期")),
         ("支出", lambda: page.kind.setCurrentText("支出")),
         ("分类", lambda: page.category.setCurrentText("支出 · 餐饮")),
@@ -112,12 +119,29 @@ def check() -> int:
     conn.close()
 
     conn = connect(small)
-    ledger = LedgerService(conn)
+    ledger, budgets = LedgerService(conn), BudgetService(conn)
+    window = MainWindow(conn)
+    window.show()
+    capture(window, "home-no-budget")
+    window.close()
+    month = f"{date.today():%Y-%m}"
+    ids = {c.name: c.id for c in ledger.list_categories()}
     for scheme in (Qt.ColorScheme.Light, Qt.ColorScheme.Dark):
         app.styleHints().setColorScheme(scheme)
         suffix = scheme.name.lower()
+        budgets.set_budget(month, "3000", "1500")
+        budgets.set_category_budget(month, ids["餐饮"], "600")
+        budgets.set_category_budget(month, ids["学习"], "40")
         window = MainWindow(conn)
         window.show()
+        capture(window, f"home-{suffix}")
+        window.open_page(window.budget)
+        window.budget.table.selectRow(0)
+        capture(window, f"budget-{suffix}")
+        budgets.set_budget(month, "1520", "1500")
+        window.open_page(window.dashboard)
+        capture(window, f"home-overspent-{suffix}")
+        window.open_page(window.transactions)
         window.transactions.preset.setCurrentText("全部日期")
         window.transactions.table.selectRow(2)
         capture(window, f"transactions-{suffix}")
@@ -130,7 +154,7 @@ def check() -> int:
         dialog.save_button.click()
         capture(dialog, f"dialog-error-{suffix}")
         dialog.reject()
-        window.navigation.setCurrentRow(1)
+        window.open_page(window.settings)
         window.settings.table.selectRow(9)
         capture(window, f"settings-{suffix}")
         category = CategoryDialog(ledger, window.settings.selected(), window)
@@ -147,10 +171,15 @@ def check() -> int:
 IMPORTS = perf_counter() - STARTED
 
 if __name__ == "__main__":
-    if "--check" in sys.argv:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--reset", action="store_true")
+    parser.add_argument("--db", default="demo")
+    options = parser.parse_args()
+    if options.check:
         sys.exit(check())
-    demo = FOLDER / "demo.db"
-    if "--reset" in sys.argv:
+    demo = FOLDER / f"{options.db}.db"
+    if options.reset:
         demo.unlink(missing_ok=True)
     create(demo)
     sys.exit(program.main(demo))

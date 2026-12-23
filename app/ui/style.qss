@@ -4,6 +4,12 @@ QLabel#summary { font-size: 14px; font-weight: 600; }
 QLabel#hint { color: #808080; }
 QLabel#error { color: #d64545; }
 
+QLabel#big { font-size: 40px; font-weight: 700; }
+QLabel#message { font-size: 16px; font-weight: 600; }
+QLabel[tone="good"] { color: #1f9d63; }
+QLabel[tone="bad"] { color: #d64545; }
+QFrame#card { border: 1px solid palette(mid); border-radius: 10px; }
+
 QListWidget#navigation {
     border: none;
     border-right: 1px solid palette(mid);

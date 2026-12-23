@@ -39,6 +39,13 @@ def show_error(label: QLabel, message: str) -> None:
     label.setVisible(bool(message))
 
 
+def set_tone(label: QLabel, tone: str) -> None:
+    """切换文字颜色：good、bad 或空（普通），颜色定义在 style.qss。"""
+    label.setProperty("tone", tone)
+    label.style().unpolish(label)
+    label.style().polish(label)
+
+
 def confirm(parent: QWidget, title: str, detail: str, action: str) -> bool:
     """确认框；默认按钮是“取消”，避免误按回车。"""
     box = QMessageBox(parent)

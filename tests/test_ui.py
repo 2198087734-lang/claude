@@ -31,12 +31,13 @@ def window(qtbot, conn):
 
 @pytest.fixture
 def page(window):
+    window.open_page(window.transactions)
     return window.transactions
 
 
 @pytest.fixture
 def settings(window):
-    window.navigation.setCurrentRow(1)
+    window.open_page(window.settings)
     return window.settings
 
 
@@ -379,9 +380,9 @@ def test_used_category_disable_only(
     settings.toggle_button.click()
     assert settings.toggle_button.text() == "重新启用"
     assert category_id("餐饮") not in [c.id for c in ledger.list_categories()]
-    window.navigation.setCurrentRow(0)  # 切回账目页时显示最新的分类状态
+    window.open_page(window.transactions)  # 切回账目页时显示最新的分类状态
     assert cells(window.transactions, 2) == ["餐饮（已停用）"]
-    window.navigation.setCurrentRow(1)
+    window.open_page(window.settings)
     settings.toggle_button.click()
     assert category_id("餐饮") in [c.id for c in ledger.list_categories()]
 

@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from enum import StrEnum
 
 from app.db.connection import transaction
-from app.models import Budget, Kind, ValidationError
+from app.models import Budget, Category, Kind, ValidationError
 from app.money import format_money, parse_amount
 from app.repositories.budgets import BudgetRepository
 from app.repositories.categories import CategoryRepository
@@ -46,6 +46,79 @@ class DailyAllowance:
                 return f"今日剩余可用 {format_money(self.available)}"
 
 
+@dataclass(frozen=True, slots=True)
+class CategoryUsage:
+    category: Category
+    budget: int | None  # 未设置分类预算时为 None
+    spent: int
+
+    @property
+    def left(self) -> int | None:
+        """分类预算的剩余；负数表示超支。"""
+        return None if self.budget is None else self.budget - self.spent
+
+
+@dataclass(frozen=True, slots=True)
+class MonthOverview:
+    """整月（含日期在今天之后的账目）的收支与预算使用情况。"""
+
+    month: str
+    budget: Budget | None
+    income: int
+    fixed_spent: int
+    daily_spent: int
+    categories: list[CategoryUsage]  # 仅支出分类
+
+    @property
+    def expense(self) -> int:
+        return self.fixed_spent + self.daily_spent
+
+    @property
+    def daily_pool(self) -> int | None:
+        return (
+            None if self.budget is None else daily_pool(self.budget, self.fixed_spent)
+        )
+
+    @property
+    def daily_left(self) -> int | None:
+        """日常预算池的剩余；负数表示超支。"""
+        return None if self.budget is None else self.daily_pool - self.daily_spent
+
+    @property
+    def fixed_over(self) -> int:
+        """固定支出超过预留的部分，会从日常预算中扣除。"""
+        if self.budget is None:
+            return 0
+        return max(self.fixed_spent - self.budget.fixed_reserve, 0)
+
+    @property
+    def category_budget_total(self) -> int:
+        return sum(usage.budget or 0 for usage in self.categories)
+
+
+@dataclass(frozen=True, slots=True)
+class Dashboard:
+    """首页内容：今日可用金额、它的计算依据和本月概况。"""
+
+    today: date
+    allowance: DailyAllowance
+    overview: MonthOverview
+    daily_before_today: int
+    daily_today: int
+    daily_after_today: int  # 日期在今天之后的日常支出，尚未计入今日额度
+    days_left: int  # 含今天
+
+
+def daily_pool(budget: Budget, fixed_actual: int) -> int:
+    """日常预算池 = 月总预算 − max(固定支出预留, 本月固定支出实际)"""
+    return budget.total - max(budget.fixed_reserve, fixed_actual)
+
+
+def month_range(month: str) -> tuple[date, date]:
+    first = date.fromisoformat(f"{parse_month(month)}-01")
+    return first, first.replace(day=monthrange(first.year, first.month)[1])
+
+
 def calculate_allowance(
     budget: Budget,
     *,
@@ -58,8 +131,7 @@ def calculate_allowance(
 
     今日额度除不尽时向下取整到 0.01 PLN，保证各日额度之和不超过预算。
     """
-    pool = budget.total - max(budget.fixed_reserve, fixed_actual)
-    left = pool - daily_before_today
+    left = daily_pool(budget, fixed_actual) - daily_before_today
     if left < 0:  # 用除法之前的金额判断，避免极小的超支被舍入掩盖
         return DailyAllowance(
             AllowanceStatus.MONTH_OVERSPENT,
@@ -121,25 +193,63 @@ class BudgetService:
         with transaction(self._conn):
             self._budgets.delete_category_budget(parse_month(month), category_id)
 
-    def daily_allowance(self, today: date | None = None) -> DailyAllowance:
+    def month_overview(self, month: str) -> MonthOverview:
+        first, last = month_range(month)
+        month = f"{first:%Y-%m}"
+        totals = self._transactions.totals_by_category(
+            first.isoformat(), last.isoformat()
+        )
+        budgets = self._budgets.category_budgets(month)
+        categories = self._categories.list_all(include_disabled=True)
+        usages = [
+            CategoryUsage(c, budgets.get(c.id), totals.get(c.id, 0))
+            for c in categories
+            if c.kind is Kind.EXPENSE
+        ]
+        return MonthOverview(
+            month=month,
+            budget=self._budgets.get(month),
+            income=sum(
+                totals.get(c.id, 0) for c in categories if c.kind is Kind.INCOME
+            ),
+            fixed_spent=sum(u.spent for u in usages if u.category.is_fixed),
+            daily_spent=sum(u.spent for u in usages if not u.category.is_fixed),
+            categories=usages,
+        )
+
+    def dashboard(self, today: date | None = None) -> Dashboard:
         """today 默认取电脑本地日期；传入参数仅用于测试。"""
         today = today or date.today()
-        budget = self._budgets.get(f"{today:%Y-%m}")
-        if budget is None:
-            return DailyAllowance(AllowanceStatus.NO_BUDGET)
-        first = today.replace(day=1)
-        last = today.replace(day=monthrange(today.year, today.month)[1])
+        overview = self.month_overview(f"{today:%Y-%m}")
+        first, last = month_range(overview.month)
 
-        def spent(start: date, end: date, *, fixed: bool) -> int:
+        def daily(start: date, end: date) -> int:
             return self._transactions.sum_expenses(
-                start.isoformat(), end.isoformat(), fixed=fixed
+                start.isoformat(), end.isoformat(), fixed=False
             )
 
-        return calculate_allowance(
-            budget,
-            fixed_actual=spent(first, last, fixed=True),
-            # 今天是 1 日时区间为空，合计自然为 0
-            daily_before_today=spent(first, today - timedelta(days=1), fixed=False),
-            daily_today=spent(today, today, fixed=False),
+        # 今天是 1 日时区间为空，合计自然为 0
+        before = daily(first, today - timedelta(days=1))
+        spent_today = daily(today, today)
+        if overview.budget is None:
+            allowance = DailyAllowance(AllowanceStatus.NO_BUDGET)
+        else:
+            allowance = calculate_allowance(
+                overview.budget,
+                fixed_actual=overview.fixed_spent,
+                daily_before_today=before,
+                daily_today=spent_today,
+                today=today,
+            )
+        return Dashboard(
             today=today,
+            allowance=allowance,
+            overview=overview,
+            daily_before_today=before,
+            daily_today=spent_today,
+            daily_after_today=overview.daily_spent - before - spent_today,
+            days_left=last.day - today.day + 1,
         )
+
+    def daily_allowance(self, today: date | None = None) -> DailyAllowance:
+        return self.dashboard(today).allowance
